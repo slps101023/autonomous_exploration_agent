@@ -1,0 +1,29 @@
+<mujocoinclude>
+  <!-- Factory calibration from the physical D435i. The parent mounting pose
+       belongs to head_tilt_link; all coordinates here are relative to camera_link.
+       MuJoCo camera +X/right,+Y/up,-Z/forward is rotated from ROS body axes. -->
+  <body name="d435i_module" pos="0.025 0 0.03">
+    <site name="d435i_camera_link" pos="0 0 0"/>
+    <camera name="head_d435i_infra1" mode="fixed" pos="0 0 0"
+            quat="-0.5 -0.5 0.5 0.5" resolution="848 480"
+            sensorsize="848 480" focalpixel="428.038391113281 428.038391113281"
+            principalpixel="9.985900878906 2.831924438477"/>
+    <camera name="head_d435i_infra2" mode="fixed" pos="0 -0.0500178709626198 0"
+            quat="-0.5 -0.5 0.5 0.5" resolution="848 480"
+            sensorsize="848 480" focalpixel="428.038391113281 428.038391113281"
+            principalpixel="9.985900878906 2.831924438477"/>
+    <camera name="head_d435i_color" mode="fixed"
+            pos="-0.000149591694935225 0.01504286378622055 0.000163928445545025"
+            quat="-0.5007669697515666 -0.5019222954288125 0.4957187185063958 0.5015669823624194"
+            resolution="1280 720" sensorsize="1280 720"
+            focalpixel="907.148681640625 906.122619628906"
+            principalpixel="22.485290527344 19.234130859375"/>
+    <!-- Legacy sites are retained for the ros2_control IMU sensor mapping. -->
+    <site name="head_camera_rgb_frame"
+          pos="-0.000149591694935225 0.01504286378622055 0.000163928445545025"
+          quat="0.5019222954288125 -0.5007669697515666 0.5015669823624194 -0.4957187185063958"/>
+    <site name="head_camera_depth_frame" pos="0 0 0" quat="0.5 -0.5 0.5 -0.5"/>
+    <site name="camera_imu_optical_frame" pos="-0.01174 -0.00552 0.00510"
+          quat="0.5 -0.5 0.5 -0.5"/>
+  </body>
+</mujocoinclude>

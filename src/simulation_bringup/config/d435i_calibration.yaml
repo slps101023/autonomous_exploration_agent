@@ -1,0 +1,16 @@
+/camera/d435i_bridge:
+  ros__parameters:
+    # Factory values from the physical D435i at the selected stream profiles.
+    color_intrinsics: [907.148681640625, 906.122619628906, 662.485290527344, 379.234130859375]
+    depth_intrinsics: [428.038391113281, 428.038391113281, 433.985900878906, 242.831924438477]
+    color_size: [1280, 720]
+    depth_size: [848, 480]
+    depth_scale: 0.001
+    infra_baseline: 0.0500178709626198
+    depth_to_color_rotation: [0.999961, 0.00701618, 0.00538706,
+                              -0.00699082, 0.999964, -0.0047118,
+                              -0.00541993, 0.00467396, 0.999974]
+    depth_to_color_translation: [0.0150442309677601,
+                                 0.0000580557862122077,
+                                 0.0000688227883074433]
+    depth_to_imu_translation: [-0.00552, 0.00510, 0.01174]

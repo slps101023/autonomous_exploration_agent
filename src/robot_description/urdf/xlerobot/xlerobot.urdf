@@ -1275,7 +1275,7 @@
     <origin xyz="0 0 0" rpy="-1.5707963267948966 0 -1.5707963267948966" />
   </joint>
 
-  <!-- D435i nominal extrinsics from the official RealSense description.
+  <!-- D435i factory extrinsics from the measured camera tf_static.yaml.
        All camera and IMU frames move with head_tilt_link. -->
   <link name="camera_link"/>
   <joint name="camera_link_joint" type="fixed">
@@ -1305,7 +1305,7 @@
   <link name="camera_infra2_frame"/>
   <joint name="camera_infra2_joint" type="fixed">
     <parent link="camera_link"/><child link="camera_infra2_frame"/>
-    <origin xyz="0 -0.050 0" rpy="0 0 0"/>
+    <origin xyz="0 -0.0500178709626198 0" rpy="0 0 0"/>
   </joint>
   <link name="camera_infra2_optical_frame"/>
   <joint name="camera_infra2_optical_joint" type="fixed">
@@ -1315,7 +1315,8 @@
   <link name="camera_color_frame"/>
   <joint name="camera_color_joint" type="fixed">
     <parent link="camera_link"/><child link="camera_color_frame"/>
-    <origin xyz="0 0.015 0" rpy="0 0 0"/>
+    <origin xyz="-0.000149591694935225 0.01504286378622055 0.000163928445545025"
+            rpy="0.007016315371885846 0.004673974282108031 0.005420016121046256"/>
   </joint>
   <link name="camera_color_optical_frame"/>
   <joint name="camera_color_optical_joint" type="fixed">

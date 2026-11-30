@@ -1,9 +1,7 @@
-"""Publish RealSense-like sensor messages from MuJoCo cameras and an IMU broadcaster.
+"""Publish ideal D435i samples using the physical camera's factory parameters.
 
-IR images are grayscale renderings, not a simulation of the infrared spectrum.
-Depth is ideal MuJoCo geometry, not stereo disparity. Nominal geometry sources:
-https://github.com/realsenseai/realsense-ros/blob/ros2-master/realsense2_description/urdf/_d435.urdf.xacro
-https://github.com/realsenseai/realsense-ros/blob/ros2-master/realsense2_description/urdf/_d435i_imu_modules.urdf.xacro
+IR images are grayscale renderings, and depth is ideal MuJoCo geometry.
+Neither IR projection nor stereo matching is simulated.
 """
 
 from copy import deepcopy
@@ -12,11 +10,12 @@ import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import (DurabilityPolicy, QoSProfile, ReliabilityPolicy,
+                      qos_profile_sensor_data)
 from realsense2_camera_msgs.msg import Extrinsics
 from sensor_msgs.msg import CameraInfo, Image, Imu
 
-from simulation_bringup.d435i_geometry import align_depth_to_color, depth_to_uint16
+from simulation_bringup.d435i_geometry import align_depth_to_color_fast, depth_to_uint16
 
 
 def image_array(message):
@@ -46,70 +45,93 @@ def make_image(array, header, encoding):
     return message
 
 
+def camera_info(header, size, intrinsics, baseline=0.0):
+    """Describe the calibrated pinhole geometry used by the renderer."""
+    fx, fy, cx, cy = intrinsics
+    info = CameraInfo()
+    info.header = deepcopy(header)
+    info.width, info.height = size
+    info.distortion_model = 'plumb_bob'
+    info.d = [0.0] * 5
+    info.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
+    info.r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    info.p = [fx, 0.0, cx, -fx * baseline,
+              0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0]
+    return info
+
+
 class D435iBridge(Node):
     """Keep timestamps from the simulator and publish driver-compatible payloads."""
 
     def __init__(self):
         super().__init__('d435i_bridge', namespace='camera')
-        self.declare_parameter('min_depth', 0.1)
-        self.declare_parameter('max_depth', 10.0)
-        self.declare_parameter('depth_to_color_translation', [0.015, 0.0, 0.0])
-        self.declare_parameter('depth_to_imu_translation', [-0.00552, 0.0051, 0.01174])
-        self.declare_parameter('infra_baseline', 0.050)
-        self.declare_parameter('publish_legacy_head_topics', True)
-        self.min_depth = self.get_parameter('min_depth').value
-        self.max_depth = self.get_parameter('max_depth').value
-        if not 0 < self.min_depth < self.max_depth <= 65.535:
+        defaults = {
+            'min_depth': 0.195, 'max_depth': 10.0, 'depth_scale': 0.001,
+            'color_intrinsics': [907.148681640625, 906.122619628906,
+                                 662.485290527344, 379.234130859375],
+            'depth_intrinsics': [428.038391113281, 428.038391113281,
+                                 433.985900878906, 242.831924438477],
+            'color_size': [1280, 720], 'depth_size': [848, 480],
+            'infra_baseline': 0.0500178709626198,
+            'depth_to_color_rotation': [0.999961, 0.00701618, 0.00538706,
+                                        -0.00699082, 0.999964, -0.0047118,
+                                        -0.00541993, 0.00467396, 0.999974],
+            'depth_to_color_translation': [0.0150442309677601,
+                                           0.0000580557862122077,
+                                           0.0000688227883074433],
+            'depth_to_imu_translation': [-0.00552, 0.00510, 0.01174],
+            'publish_legacy_head_topics': True,
+        }
+        for key, value in defaults.items():
+            self.declare_parameter(key, value)
+        self.params = {key: self.get_parameter(key).value for key in defaults}
+        if not 0 < self.params['min_depth'] < self.params['max_depth'] <= 65.535:
             raise ValueError('Depth limits must satisfy 0 < min_depth < max_depth <= 65.535m')
-        self.translation = self.get_parameter('depth_to_color_translation').value
-        self.baseline = self.get_parameter('infra_baseline').value
-        self.legacy = self.get_parameter('publish_legacy_head_topics').value
-        self.depth_info = None
-        self.color_info = None
         self.publishers_by_topic = {}
         self.subscriptions_kept = []
-        for stream in ('depth', 'infra1', 'infra2', 'aligned_depth_to_color'):
-            self.add_publisher(CameraInfo, f'/camera/{stream}/camera_info')
-        for topic in ('depth/image_rect_raw', 'aligned_depth_to_color/image_raw',
-                      'infra1/image_rect_raw', 'infra2/image_rect_raw'):
-            self.add_publisher(Image, '/camera/' + topic)
-        for topic in ('imu', 'gyro/sample', 'accel/sample'):
-            self.add_publisher(Imu, '/camera/' + topic)
-        if self.legacy:
+        self.imu_count = 0
+        for stream in ('color', 'depth', 'infra1', 'infra2', 'aligned_depth_to_color'):
+            name = ('image_rect_raw' if stream in ('depth', 'infra1', 'infra2')
+                    else 'image_raw')
+            self.add_publisher(Image, f'/camera/camera/{stream}/{name}')
+            self.add_publisher(CameraInfo, f'/camera/camera/{stream}/camera_info')
+        for stream in ('gyro', 'accel'):
+            self.add_publisher(Imu, f'/camera/camera/{stream}/sample')
+        if self.params['publish_legacy_head_topics']:
             self.add_publisher(Image, '/head_camera/color/image_raw')
             self.add_publisher(Image, '/head_camera/depth/image_raw')
             self.add_publisher(CameraInfo, '/head_camera/color/camera_info')
-        self.subscribe(CameraInfo, '/camera/_sim/infra1/camera_info', self.on_depth_info)
-        self.subscribe(CameraInfo, '/camera/_sim/infra2/camera_info', self.on_right_info)
-        self.subscribe(CameraInfo, '/camera/color/camera_info', self.on_color_info)
+        self.subscribe(Image, '/camera/_sim/color/rgb', self.on_color)
         self.subscribe(Image, '/camera/_sim/depth_float', self.on_depth)
-        self.subscribe(Image, '/camera/_sim/infra1/rgb', lambda msg: self.on_infra(msg, 1))
-        self.subscribe(Image, '/camera/_sim/infra2/rgb', lambda msg: self.on_infra(msg, 2))
+        self.subscribe(Image, '/camera/_sim/infra1/rgb', self.on_infra1)
+        self.subscribe(Image, '/camera/_sim/infra2/rgb', self.on_infra2)
         self.subscribe(Imu, '/camera/_sim/imu', self.on_imu)
-        if self.legacy:
-            self.subscribe(Image, '/camera/color/image_raw', self.on_color)
         self.extrinsics_publishers = []
         translations = {
-            'color': self.translation,
+            'color': self.params['depth_to_color_translation'],
             'infra1': [0.0, 0.0, 0.0],
-            'infra2': [-self.baseline, 0.0, 0.0],
-            'gyro': self.get_parameter('depth_to_imu_translation').value,
-            'accel': self.get_parameter('depth_to_imu_translation').value,
+            'infra2': [-self.params['infra_baseline'], 0.0, 0.0],
+            'gyro': self.params['depth_to_imu_translation'],
+            'accel': self.params['depth_to_imu_translation'],
         }
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         for target, translation in translations.items():
-            pub = self.create_publisher(Extrinsics, f'/camera/extrinsics/depth_to_{target}', qos)
+            pub = self.create_publisher(
+                Extrinsics, f'/camera/camera/extrinsics/depth_to_{target}', qos)
             extrinsics = Extrinsics()
-            extrinsics.rotation = np.eye(3).flatten(order='F').tolist()
+            rotation = (self.params['depth_to_color_rotation'] if target == 'color'
+                        else np.eye(3).ravel().tolist())
+            extrinsics.rotation = np.asarray(rotation).reshape(3, 3).flatten(order='F').tolist()
             extrinsics.translation = list(translation)
             pub.publish(extrinsics)
             self.extrinsics_publishers.append(pub)
         self.get_logger().info(
-            'D435i nominal simulation bridge: geometric depth, grayscale IR, raw gyro/accel; '
-            'public IMU orientation is unavailable (covariance[0]=-1).')
+            'D435i ideal factory-calibrated model; NOT_VALIDATED')
 
     def add_publisher(self, message_type, topic):
-        self.publishers_by_topic[topic] = self.create_publisher(message_type, topic, 5)
+        self.publishers_by_topic[topic] = self.create_publisher(
+            message_type, topic,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE))
 
     def publish(self, topic, message):
         self.publishers_by_topic[topic].publish(message)
@@ -118,51 +140,71 @@ class D435iBridge(Node):
         self.subscriptions_kept.append(self.create_subscription(
             message_type, topic, callback, qos_profile_sensor_data))
 
-    def on_depth_info(self, message):
-        self.depth_info = deepcopy(message)
-        self.depth_info.header.frame_id = 'camera_depth_optical_frame'
-        self.publish('/camera/depth/camera_info', self.depth_info)
-        self.publish('/camera/infra1/camera_info', message)
-
-    def on_right_info(self, message):
-        message.p[3] = -message.p[0] * self.baseline
-        self.publish('/camera/infra2/camera_info', message)
-
-    def on_color_info(self, message):
-        self.color_info = message
-        if self.legacy:
-            self.publish('/head_camera/color/camera_info', message)
+    def publish_info(self, stream, header, baseline=0.0):
+        key = 'color' if stream in ('color', 'aligned_depth_to_color') else 'depth'
+        info = camera_info(header, self.params[f'{key}_size'],
+                           self.params[f'{key}_intrinsics'], baseline)
+        self.publish(f'/camera/camera/{stream}/camera_info', info)
+        return info
 
     def on_color(self, message):
-        self.publish('/head_camera/color/image_raw', message)
+        if (message.width, message.height) != tuple(self.params['color_size']):
+            self.get_logger().error('Unexpected color dimensions')
+            return
+        message.header.frame_id = 'camera_color_optical_frame'
+        self.publish('/camera/camera/color/image_raw', message)
+        info = self.publish_info('color', message.header)
+        if self.params['publish_legacy_head_topics']:
+            self.publish('/head_camera/color/image_raw', message)
+            self.publish('/head_camera/color/camera_info', info)
+
+    def on_infra1(self, message):
+        self.on_infra(message, 1)
+
+    def on_infra2(self, message):
+        self.on_infra(message, 2)
 
     def on_infra(self, message, index):
+        if (message.width, message.height) != tuple(self.params['depth_size']):
+            self.get_logger().error(f'Unexpected infra{index} dimensions')
+            return
         rgb = image_array(message).astype(np.uint16)
         # Integer BT.601 luma, deterministic and within uint16 intermediate range.
         gray = ((77 * rgb[:, :, 0] + 150 * rgb[:, :, 1]
                  + 29 * rgb[:, :, 2]) >> 8).astype(np.uint8)
-        self.publish(f'/camera/infra{index}/image_rect_raw',
-                     make_image(gray, message.header, 'mono8'))
+        header = deepcopy(message.header)
+        header.frame_id = f'camera_infra{index}_optical_frame'
+        self.publish(f'/camera/camera/infra{index}/image_rect_raw',
+                     make_image(gray, header, 'mono8'))
+        baseline = self.params['infra_baseline'] if index == 2 else 0.0
+        self.publish_info(f'infra{index}', header, baseline)
 
     def on_depth(self, message):
+        if (message.width, message.height) != tuple(self.params['depth_size']):
+            self.get_logger().error('Unexpected depth dimensions')
+            return
         depth = image_array(message)
         header = deepcopy(message.header)
         header.frame_id = 'camera_depth_optical_frame'
-        raw = depth_to_uint16(depth, self.min_depth, self.max_depth)
-        self.publish('/camera/depth/image_rect_raw', make_image(raw, header, '16UC1'))
-        if self.depth_info is None or self.color_info is None:
-            return
-        aligned = align_depth_to_color(
-            depth, self.depth_info.k, self.color_info.k,
-            (self.color_info.height, self.color_info.width), self.translation,
-            self.min_depth, self.max_depth)
+        limits = (self.params['min_depth'], self.params['max_depth'])
+        raw = depth_to_uint16(depth, *limits, self.params['depth_scale'])
+        self.publish('/camera/camera/depth/image_rect_raw', make_image(raw, header, '16UC1'))
+        self.publish_info('depth', header)
+        kd = camera_info(header, self.params['depth_size'],
+                         self.params['depth_intrinsics']).k
+        kc = camera_info(header, self.params['color_size'],
+                         self.params['color_intrinsics']).k
+        aligned = align_depth_to_color_fast(
+            depth, kd, kc,
+            (self.params['color_size'][1], self.params['color_size'][0]),
+            self.params['depth_to_color_translation'],
+            self.params['depth_to_color_rotation'], *limits,
+            depth_scale=self.params['depth_scale'])
         header.frame_id = 'camera_color_optical_frame'
         output = make_image(aligned, header, '16UC1')
-        info = deepcopy(self.color_info)
-        info.header = deepcopy(header)
-        self.publish('/camera/aligned_depth_to_color/image_raw', output)
-        self.publish('/camera/aligned_depth_to_color/camera_info', info)
-        if self.legacy:
+        self.publish('/camera/camera/aligned_depth_to_color/image_raw', output)
+        self.publish_info('aligned_depth_to_color', header)
+        if self.params['publish_legacy_head_topics']:
             self.publish('/head_camera/depth/image_raw', output)
 
     def on_imu(self, message):
@@ -171,18 +213,18 @@ class D435iBridge(Node):
         message.orientation.x = message.orientation.y = message.orientation.z = 0.0
         message.orientation.w = 0.0
         message.orientation_covariance = [-1.0] + [0.0] * 8
-        message.header.frame_id = 'camera_imu_optical_frame'
-        self.publish('/camera/imu', message)
         gyro = deepcopy(message)
         gyro.header.frame_id = 'camera_gyro_optical_frame'
         gyro.linear_acceleration.x = gyro.linear_acceleration.y = gyro.linear_acceleration.z = 0.0
         gyro.linear_acceleration_covariance = [-1.0] + [0.0] * 8
-        self.publish('/camera/gyro/sample', gyro)
-        accel = deepcopy(message)
-        accel.header.frame_id = 'camera_accel_optical_frame'
-        accel.angular_velocity.x = accel.angular_velocity.y = accel.angular_velocity.z = 0.0
-        accel.angular_velocity_covariance = [-1.0] + [0.0] * 8
-        self.publish('/camera/accel/sample', accel)
+        self.publish('/camera/camera/gyro/sample', gyro)
+        self.imu_count += 1
+        if self.imu_count % 2 == 0:
+            accel = deepcopy(message)
+            accel.header.frame_id = 'camera_accel_optical_frame'
+            accel.angular_velocity.x = accel.angular_velocity.y = accel.angular_velocity.z = 0.0
+            accel.angular_velocity_covariance = [-1.0] + [0.0] * 8
+            self.publish('/camera/camera/accel/sample', accel)
 
 
 def main(args=None):

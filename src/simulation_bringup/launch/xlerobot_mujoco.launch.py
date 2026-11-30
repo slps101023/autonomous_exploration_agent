@@ -65,10 +65,19 @@ def generate_launch_description():
         "config",
         "mujoco_camera.yaml",
     )
+    calibration_path = os.path.join(
+        simulation_bringup_dir,
+        "config",
+        "d435i_calibration.yaml",
+    )
 
     publish_image_transports_arg = DeclareLaunchArgument(
         "publish_image_transports", default_value="true",
         description="Publish compatible compressed/theora image transports.",
+    )
+    publish_bridge_arg = DeclareLaunchArgument(
+        "publish_bridge", default_value="true",
+        description="Run the calibrated D435i bridge.",
     )
 
     # ============================================================
@@ -207,18 +216,20 @@ def generate_launch_description():
     camera_bridge = Node(
         package="simulation_bringup", executable="d435i_bridge",
         name="d435i_bridge", namespace="camera", output="screen",
-        parameters=[camera_config_path, {"use_sim_time": use_sim_time}],
+        parameters=[camera_config_path, calibration_path,
+                    {"use_sim_time": use_sim_time}],
+        condition=IfCondition(LaunchConfiguration("publish_bridge")),
     )
     image_transports = []
     # A specific output transport avoids republishing raw onto its input topic.
     # Theora is only useful for RGB/mono images, compressedDepth for depth images.
     for stream, topic, transports in (
-        ("color", "/camera/color/image_raw", ("compressed", "theora")),
-        ("depth", "/camera/depth/image_rect_raw", ("compressed", "compressedDepth")),
-        ("aligned_depth", "/camera/aligned_depth_to_color/image_raw",
+        ("color", "/camera/camera/color/image_raw", ("compressed", "theora")),
+        ("depth", "/camera/camera/depth/image_rect_raw", ("compressed", "compressedDepth")),
+        ("aligned_depth", "/camera/camera/aligned_depth_to_color/image_raw",
          ("compressed", "compressedDepth")),
-        ("infra1", "/camera/infra1/image_rect_raw", ("compressed",)),
-        ("infra2", "/camera/infra2/image_rect_raw", ("compressed",)),
+        ("infra1", "/camera/camera/infra1/image_rect_raw", ("compressed",)),
+        ("infra2", "/camera/camera/infra2/image_rect_raw", ("compressed",)),
     ):
         for transport in transports:
             image_transports.append(Node(
@@ -241,6 +252,7 @@ def generate_launch_description():
         mjcf_path_arg,
         headless_arg,
         publish_image_transports_arg,
+        publish_bridge_arg,
         OpaqueFunction(function=create_controller_manager),
         joint_state_broadcaster_node,
         diff_drive_controller_node,

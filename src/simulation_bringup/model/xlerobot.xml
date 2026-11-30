@@ -235,25 +235,7 @@
           <site name="head_tilt_link" pos="0 0 0" quat="1.0 0 0 0"/>
           <site name="head_tilt_link_geom_1" pos="0 0 0" quat="1.0 0 0 0"/>
           <site name="head_camera_link" pos="0.025 0 0.03" quat="1.0 0 0 0"/>
-          <!-- D435i nominal extrinsics: RealSense _d435.urdf.xacro and
-               _d435i_imu_modules.urdf.xacro (Apache-2.0, RealSense Inc.).
-               head_camera_link is the depth/left-IR origin. +X forward,
-               +Y left, +Z up. IR2: Y=-50mm; RGB: Y=+15mm.
-               IMU: (-11.74, -5.52, +5.10)mm relative to this origin.
-               These are nominal geometry, not a particular device's calibration.
-               MuJoCo renders ideal geometric depth and grayscale IR proxies;
-               active IR projection and stereo-matching errors are not modeled. -->
-          <camera name="head_d435i_infra1" mode="fixed" pos="0.025 0 0.03"
-                  quat="-0.5 -0.5 0.5 0.5" resolution="1280 720" fovy="58"/>
-          <camera name="head_d435i_infra2" mode="fixed" pos="0.025 -0.050 0.03"
-                  quat="-0.5 -0.5 0.5 0.5" resolution="1280 720" fovy="58"/>
-          <camera name="head_d435i_color" mode="fixed" pos="0.025 0.015 0.03"
-                  quat="-0.5 -0.5 0.5 0.5" resolution="1280 720" fovy="42"/>
-          <!-- Optical frames: +X right, +Y down, +Z forward. -->
-          <site name="head_camera_rgb_frame" pos="0.025 0.015 0.03" quat="0.5 -0.5 0.5 -0.5"/>
-          <site name="head_camera_depth_frame" pos="0.025 0 0.03" quat="0.5 -0.5 0.5 -0.5"/>
-          <site name="camera_imu_optical_frame" pos="0.01326 -0.00552 0.0351"
-                quat="0.5 -0.5 0.5 -0.5"/>
+          <include file="d435i.xml"/>
         </body>
         <geom pos="-0.335 -0.005 -0.923" quat="1 0 0 0" type="mesh" mesh="tophead1" class="collision"/>
         <geom pos="-0.335 -0.005 -0.923" quat="1 0 0 0" type="mesh" rgba="0.301965 0.301965 0.301965 1" mesh="tophead1" class="visual"/>

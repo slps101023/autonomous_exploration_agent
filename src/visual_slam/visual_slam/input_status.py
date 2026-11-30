@@ -13,9 +13,9 @@ class InputStatus(Node):
     def __init__(self):
         super().__init__('visual_slam_input_status')
         defaults = {
-            'rgb_topic': '/head_camera/color/image_raw',
-            'depth_topic': '/head_camera/depth/image_raw',
-            'camera_info_topic': '/head_camera/color/camera_info',
+            'rgb_topic': '/camera/camera/color/image_raw',
+            'depth_topic': '/camera/camera/aligned_depth_to_color/image_raw',
+            'camera_info_topic': '/camera/camera/color/camera_info',
             'odom_topic': '/odom',
         }
         self._last_seen = {name: None for name in defaults}
